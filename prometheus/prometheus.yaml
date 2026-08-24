@@ -1,0 +1,23 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # OTel Collector — métricas exportadas en formato Prometheus
+  - job_name: 'otel-collector'
+    static_configs:
+      - targets: ['otel-collector:8889']
+      
+  - job_name: 'otel-collector-internal'
+    static_configs:
+      - targets: ['otel-collector:8888']
+
+  # Service A — métricas directas del endpoint /metrics
+  - job_name: 'service-a'
+    static_configs:
+      - targets: ['service-a:9090']
+
+  # Service B — métricas directas del endpoint /metrics
+  - job_name: 'service-b'
+    static_configs:
+      - targets: ['service-b:9091']

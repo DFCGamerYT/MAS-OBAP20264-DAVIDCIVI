@@ -1,0 +1,14 @@
+services:
+  service-a:
+    environment:
+      OTEL_ENABLED: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  service-b:
+    environment:
+      OTEL_ENABLED: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy

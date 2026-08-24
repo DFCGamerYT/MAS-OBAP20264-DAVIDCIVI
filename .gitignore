@@ -1,0 +1,18 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Datos generados
+benchmark/*.csv
+benchmark/results*.json
+benchmark/*.log
+
+# Documentos Word
+docs/
+*.docx
+~*
+
+# Documentación interna
+README2.md

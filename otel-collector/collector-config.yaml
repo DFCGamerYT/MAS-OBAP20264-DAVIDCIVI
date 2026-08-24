@@ -1,0 +1,117 @@
+# =============================================
+# OTel Collector — Configuración completa
+# =============================================
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  pprof:
+    endpoint: 0.0.0.0:1777
+  zpages:
+    endpoint: 0.0.0.0:55679
+
+receivers:
+  # Recibe telemetría via OTLP (gRPC y HTTP)
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+  # Scraping de métricas Prometheus desde los servicios
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: 'service-a'
+          scrape_interval: 15s
+          static_configs:
+            - targets: ['service-a:9090']
+        - job_name: 'service-b'
+          scrape_interval: 15s
+          static_configs:
+            - targets: ['service-b:9091']
+
+  # Métricas del sistema (CPU, memoria, disco, red)
+  hostmetrics:
+    collection_interval: 30s
+    scrapers:
+      cpu:
+      memory:
+      disk:
+      network:
+
+processors:
+  # Protege contra OOM — primero en la pipeline
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 400
+    spike_limit_mib: 100
+
+  # Enriquece datos con atributos del recurso
+  resource:
+    attributes:
+      - key: deployment.environment
+        value: development
+        action: upsert
+
+  # Detecta automáticamente el entorno (Docker, GCP, AWS)
+  resourcedetection:
+    detectors: [env, system, docker]
+    timeout: 5s
+
+  # Excluye health checks del pipeline de trazas
+  filter/health:
+    error_mode: ignore
+    traces:
+      span:
+        - 'attributes["http.target"] == "/health"'
+
+  # Agrupa datos antes de enviarlos
+  batch:
+    timeout: 5s
+    send_batch_size: 1024
+    send_batch_max_size: 2048
+
+exporters:
+  # Exporta trazas a Jaeger
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+
+  # Exporta trazas a Tempo
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+
+  # Exporta métricas en formato Prometheus
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    namespace: otel
+    const_labels:
+      source: otel-collector
+
+  # Logging para debugging
+  logging:
+    verbosity: detailed
+
+service:
+  extensions: [health_check, pprof, zpages]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, resourcedetection, filter/health, batch]
+      exporters: [otlp/jaeger, otlp/tempo, logging]
+
+    metrics:
+      receivers: [otlp, prometheus, hostmetrics]
+      processors: [memory_limiter, resource, resourcedetection, batch]
+      exporters: [prometheus, logging]
+
+  telemetry:
+    logs:
+      level: info
+    metrics:
+      address: 0.0.0.0:8888

@@ -1,0 +1,179 @@
+services:
+  # Base de datos PostgreSQL: Vamos a hacer uso de nuestro init-db.sql automatico al iniciar
+  postgres:
+    image: postgres:16-alpine
+    container_name: otel-postgres
+    environment:
+      POSTGRES_DB: appdb
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: secret
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d appdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - otel-net
+
+  # OTel Collector: Lo utilizaremoc para la parte de recibir telemetria de los servicios y la enviamos a los backends
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.103.0
+    container_name: otel-collector
+    command: ["--config=/etc/otel-collector/config.yaml"]
+    volumes:
+      - ./otel-collector/collector-config.yaml:/etc/otel-collector/config.yaml
+    ports:
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP
+      - "8889:8889"   # Prometheus metrics
+      - "13133:13133" # Health check
+      - "55679:55679" # zPages
+      - "8888:8888"   # Collector internal metrics
+    networks:
+      - otel-net
+
+  # Jaeger para visualizarion de trazas distribuidas
+  jaeger:
+    image: jaegertracing/all-in-one:1.58
+    container_name: otel-jaeger
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "14250:14250"  # gRPC
+      - "14268:14268"  # HTTP collector
+      - "16686:16686"  # UI
+      - "14269:14269"  # Health check
+    volumes:
+      - jaeger-data:/badger
+    networks:
+      - otel-net
+
+  # Prometheus para almacenamiento y consulta de metricas
+  prometheus:
+    image: prom/prometheus:v2.52.0
+    container_name: otel-prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.retention.time=7d'
+      - '--enable-feature=remote-write-receiver'
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9090/-/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - ./prometheus/prometheus.yaml:/etc/prometheus/prometheus.yml
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - otel-net
+
+  # Grafana Dashboards
+  grafana:
+    image: grafana/grafana:10.4.0
+    container_name: otel-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning
+      - ./grafana/dashboards:/var/lib/grafana/dashboards
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      jaeger:
+        condition: service_started
+    networks:
+      - otel-net
+
+  # Tempo Backend alternativo de trazas  
+  tempo:
+    image: grafana/tempo:2.5.0
+    container_name: otel-tempo
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo/tempo.yaml
+    ports:
+      - "3200:3200"
+    networks:
+      - otel-net
+
+  # Service A Microservicio Orquestador
+  service-a:
+    build:
+      context: ./service-a
+      dockerfile: Dockerfile
+    container_name: otel-service-a
+    environment:
+      OTEL_ENABLED: "true"
+      OTEL_SERVICE_NAME: service-a
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_METRICS_EXPORTER: prometheus,otlp
+      PROMETHEUS_PORT: "9090"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: appdb
+      DB_USER: app
+      DB_PASSWORD: secret
+      SERVICE_B_URL: http://service-b:8001
+    ports:
+      - "8000:8000"
+      - "9093:9090"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      otel-collector:
+        condition: service_started
+    networks:
+      - otel-net
+
+  # Service B Microservicio de Inventario
+  service-b:
+    build:
+      context: ./service-b
+      dockerfile: Dockerfile
+    container_name: otel-service-b
+    environment:
+      OTEL_ENABLED: "true"
+      OTEL_SERVICE_NAME: service-b
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_METRICS_EXPORTER: prometheus,otlp
+      PROMETHEUS_PORT: "9091"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: appdb
+      DB_USER: app
+      DB_PASSWORD: secret
+    ports:
+      - "8001:8001"
+      - "9091:9091"
+    depends_on:
+      postgres:
+        condition: service_started
+      otel-collector:
+        condition: service_started
+    networks:
+      - otel-net
+
+# =============================================
+# Redes y Volúmenes
+# =============================================
+networks:
+  otel-net:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  prometheus-data:
+  grafana-data:
+  jaeger-data:
