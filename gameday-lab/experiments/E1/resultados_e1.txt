@@ -1,0 +1,64 @@
+RESULTADOS E1 — OUTAGE DE service-b (docker stop)
+=====================================================
+Fecha: 2026-08-27
+Duracion del experimento: baseline 60s | caos 90s | recovery 60s
+Carga: k6 40 VUs constante (oscillacion default no usada)
+Fallo: docker stop otel-service-b | Rollback: docker start (automatico via trap)
+
+METRICAS k6 (black-box desde el cliente)
+------------------------------------------------------------------
+| Metrica                | Baseline |   Caos   | Recovery |
+|------------------------|----------|----------|----------|
+| Requests              |   13,930 |   17,260 |   13,694 |
+| Throughput (rps)      |    231.6 |    191.4 |    227.7 |
+| Latencia avg (ms)     |   121.87 |   158.10 |   124.77 |
+| Latencia p95 (ms)     |   183.82 |   219.19 |   188.57 |
+| Latencia max (ms)     |   288.28 |  4155.52 |   271.80 |
+| Error rate HTTP (%)   |    0.000 |    0.000 |    0.000 |
+| Degradadas inventory (%)|   0.00 |   100.00 |    0.00 |
+| Checks 'inventory ok' |      ok  | 100% FAIL |     ok   |
+------------------------------------------------------------------
+Observacion: check 'status 200' y 'order data' PASARON 100% en las 3 fases.
+Solo el check 'inventory responded' fallo en caos (17,260 fails).
+
+SLIs PROMETHEUS (front-door service-a, query en medio de cada fase)
+------------------------------------------------------------------
+| SLI                          | Baseline |   Caos   | Recovery |
+|------------------------------|----------|----------|----------|
+| SLI-1 Disponibilidad (%)     |      100 |      100 |      100 |
+| SLI-3 Error Rate (5xx/total) |     0/0  |     0/0  |     0/0  |
+| Throughput (RPS, scrape)     |   116.15 |   169.04 |   210.09 |
+| Latencia p95 (histograma)    |  4.75s   |  4.75s   |  4.75s   |
+------------------------------------------------------------------
+NOTA: SLI-2 (p95 por histograma OTel) NO distingue fases: todos los
+buckets caen en le=5 porque el SDK exporta buckets en milisegundos
+interpretados como segundos (defecto de observabilidad detectado).
+
+LOGS SERVICE-A
+------------------------------------------------------------------
+- "Error calling service-b: [Errno -2] Name or service not known": 17,260 (== requests de caos)
+  0 en baseline y recovery. Sin trace_id (el logger de ERROR no lo inyecta).
+- "Order fetched successfully" con trace_id: presente en las 3 fases.
+
+TRAZAS JAEGER (ventana de caos)
+------------------------------------------------------------------
+- Trazas de service-a presentes; span "call.service-b.inventory" dura ~25ms
+  y NO lleva marcador de ERROR (el exception se traga en try/except).
+- El span parece una llamada normal y corta: el fallo es invisible en la traza.
+- Correlacion cross-signal OK: trace_id de log INFO recupera la traza completa
+  en Jaeger (12 spans, ambos servicios).
+
+HALLAZGOS
+------------------------------------------------------------------
+1. Degradacion silenciosa: service-a responde 200 con inventory={"error":...}.
+   El cliente (k6) ve 0% de errores HTTP pese a que el inventario esta 100% caido.
+2. Los SLI del front-door (disponibilidad 100%, error rate 0%) quedan VERDES
+   durante el apagon aguas abajo -> SLO de entrada ciegos a fallos de dependencias.
+3. Incluso la traza no marca el error: el span call.service-b.inventory no lleva
+   status ERROR, solo se observa mas corto de lo habitual.
+4. Defecto de observabilidad en SLI-2: buckets del histograma en ms->s hacen que
+   la latencia p95 del dashboard sea inutil (4.75s constante).
+5. El log de ERROR no porta trace_id (solo el INFO) -> correlacion cross-signal
+   incompleta justo en el evento relevante.
+6. Sin retry ni timeout granular: la caida de DNS del contenedor detenido produce
+   fallos inmediatos (no hay reintentos ni circuit breaker).
