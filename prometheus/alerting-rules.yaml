@@ -1,0 +1,26 @@
+groups:
+  - name: service-a-slis
+    rules:
+      # Novedad 2 (ligero): threadpool de uvicorn con ~40 threads. Si las
+      # solicitudes activas se acercan al limite, una dependencia lenta puede
+      # estar agotando el pool y congelando el servicio en silencio.
+      - alert: ServiceA_ThreadpoolSaturado
+        expr: http_active_requests > 35
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "service-a threadpool cerca del limite (40 threads)"
+          description: "Solicitudes activas en service-a: {{ $value }}. Limite configurado ~40. Revisar latencia hacia service-b y capacidad."
+
+      # Novedad 1: service-a responde 200 con inventory={"error": ...}.
+      # El error rate HTTP sigue en 0, asi que esta es la unica metrica que
+      # detecta la degradacion silenciosa de la dependencia.
+      - alert: Servicio_Degradado_Dependencia
+        expr: sum(rate(http_degraded_responses_total[1m])) > 0.5
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Respuestas 200 con dependencia degradada"
+          description: "Se detectan {{ $value }} respuestas degradadas/s. service-b o su red estan fallando aunque el error rate HTTP siga en 0%."

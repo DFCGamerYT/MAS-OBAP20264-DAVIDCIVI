@@ -16,6 +16,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+from opentelemetry.sdk.metrics.view import View, ExplicitBucketHistogramAggregation
 from opentelemetry.exporter.prometheus import PrometheusMetricReader
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
@@ -44,9 +45,19 @@ inventory_query_duration = None
 #Creamos nuestro Logging estructurado con trace_id
 logger = logging.getLogger("service-b")
 
+# Formatter JSON que inyecta trace_id/span_id desde el contexto OTel actual.
+class OtelJsonFormatter(jsonlogger.JsonFormatter):
+    def add_fields(self, log_record, record, message_dict):
+        super().add_fields(log_record, record, message_dict)
+        span = trace.get_current_span()
+        ctx = span.get_span_context()
+        if ctx.is_valid:
+            log_record["trace_id"] = format(ctx.trace_id, "032x")
+            log_record["span_id"] = format(ctx.span_id, "016x")
+
 def setup_logging():
     handler = logging.StreamHandler()
-    formatter = jsonlogger.JsonFormatter(
+    formatter = OtelJsonFormatter(
         fmt="%(asctime)s %(levelname)s %(message)s",
         rename_fields={"asctime": "timestamp", "levelname": "level", "message": "message"}
     )
@@ -76,7 +87,17 @@ def setup_otel():
     )
     meter_provider = MeterProvider(
         resource=resource,
-        metric_readers=[prometheus_reader, otlp_metric_reader]
+        metric_readers=[prometheus_reader, otlp_metric_reader],
+        # Histograma con buckets explícitos en segundos reales.
+        views=[
+            View(
+                instrument_name="inventory_query_duration_seconds",
+                aggregation=ExplicitBucketHistogramAggregation(
+                    boundaries=[0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5,
+                                0.75, 1, 2.5, 5]
+                ),
+            )
+        ]
     )
     metrics.set_meter_provider(meter_provider)
 

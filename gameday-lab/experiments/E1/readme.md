@@ -71,21 +71,21 @@ Por eso no basta con mirar solo los codigos HTTP: una respuesta puede ser 200 y 
 
 ## Resultados obtenidos
 
-Estos datos corresponden a la ejecucion del 2026-08-27. El detalle completo esta en `resultados_e1.txt` y los archivos JSON generados por k6.
+Re-ejecucion del 2026-08-30 con las mejoras de observabilidad aplicadas. Los valores de la ejecucion original (2026-08-27, sin mejoras) quedaron archivados en `gameday-lab/archive/2026-08-30/`. El detalle completo esta en `resultados_e1.txt` y los archivos JSON generados por k6.
 
 | Metrica | Baseline | Caos | Recuperacion |
 |---|---:|---:|---:|
-| Peticiones | 13,930 | 17,260 | 13,694 |
-| Throughput | 231.6 RPS | 191.4 RPS | 227.7 RPS |
-| Latencia promedio | 121.87 ms | 158.10 ms | 124.77 ms |
-| Latencia p95 | 183.82 ms | 219.19 ms | 188.57 ms |
-| Latencia maxima | 288.28 ms | 4,155.52 ms | 271.80 ms |
+| Peticiones | 17,171 | 13,229 | 16,898 |
+| Throughput | 285.5 RPS | 146.8 RPS | 281.0 RPS |
+| Latencia promedio | 89.26 ms | 221.61 ms | 91.56 ms |
+| Latencia p95 | 139.37 ms | 218.94 ms | 142.42 ms |
+| Latencia maxima | 318.78 ms | 7,281.90 ms | 223.00 ms |
 | Error HTTP | 0% | 0% | 0% |
 | Respuestas con inventario degradado | 0% | 100% | 0% |
 
 Lo mas llamativo es que durante el caos el cliente no vio errores HTTP, pero el inventario fallo en todas las respuestas. El endpoint siguio devolviendo `200 OK`, asi que un indicador basado solo en disponibilidad o errores 5xx mostraria que todo esta bien.
 
-Tambien bajo el throughput y hubo algunas peticiones lentas. El valor maximo de latencia de unos 4 segundos muestra que algunas llamadas quedaron esperando antes de que el fallo se resolviera como error de conexion.
+Tambien bajo el throughput de 285.5 a 146.8 RPS y aparecieron peticiones lentas. El maximo de latencia subio de 318.78 ms a 7,281.90 ms: el reintento limitado de httpx (1 intento extra) agrega una segunda resolucion DNS que falla, y cuando el threadpool se satura las peticiones esperan en cola antes de resolverse como error de conexion.
 
 ## Que se observo en la observabilidad
 
@@ -95,39 +95,42 @@ Los indicadores de entrada de `service-a` se mantuvieron en verde durante la cai
 
 - Disponibilidad: 100%.
 - Error rate HTTP: 0%.
-- Latencia p95 del histograma: 4.75 s en las tres fases.
+- Latencia p95 del histograma (ventana de caos): ~0.24 s (baseline y recovery ~0.23 s).
 
-Ese ultimo valor no coincide con k6. El histograma de OpenTelemetry tiene los buckets mal escalados: se usan valores que terminan interpretandose como segundos cuando corresponden a milisegundos. Por eso el p95 del dashboard no sirve para comparar este experimento.
+El histograma ya usa buckets en segundos reales y ya no muestra la linea plana en 4.75 s. Para este experimento el p95 de latencia no es un buen detector del fallo porque la caida de `service-b` falla rapido (resolucion DNS inmediata): la latencia casi no cambia. La señal util en Prometheus es la nueva metrica `http_degraded_responses_total` (respuestas 200 con inventario degradado), que durante el caos se mantuvo a ~220 cuentas por segundo y disparo la alerta `Servicio_Degradado_Dependencia`.
 
 ### Logs
 
-Durante la fase de caos aparecieron 17,260 errores similares a este:
+Durante la fase de caos aparecieron 13,231 errores (100% con `trace_id`) similares a este:
 
 ```text
-Error calling service-b: [Errno -2] Name or service not known
+{"level": "ERROR", "message": "Error calling service-b: [Errno -2] Name or service not known", "trace_id": "...", "span_id": "..."}
 ```
 
-Esto confirma que el problema se da al resolver el nombre de `service-b`. Los logs de error no incluyen `trace_id`, asi que cuesta relacionar un error puntual con su traza.
+El conteo coincide con las 13,229 peticiones de la fase de caos. Ahora cada log de error lleva `trace_id` y `span_id`, por lo que un error puntual se puede correlacionar con su traza en Jaeger.
 
 ### Trazas
 
-Las trazas de `service-a` se siguieron generando, pero el span `call.service-b.inventory` no quedo marcado como error. La excepcion se captura dentro del `try/except` y el span termina como si la llamada hubiera sido correcta.
+El span `call.service-b.inventory` ahora queda marcado como `ERROR` con `otel.status_code=ERROR` y una excepcion registrada via `record_exception()`. En Jaeger el span aparece rojo durante la caida, en vez de verde como una llamada correcta.
 
 ## Conclusiones
 
 1. Detener `service-b` no hizo que `service-a` dejara de responder, pero si hizo que todas las respuestas perdieran la informacion de inventario.
 2. Un 200 no siempre significa que la respuesta este completa. En este caso, el error HTTP fue 0% mientras el inventario estuvo caido al 100%.
-3. Los SLIs de disponibilidad y error rate no detectaron el fallo porque miden principalmente la respuesta final de `service-a`.
-4. La traza y el log ayudan, pero estan incompletos: al span le falta el estado `ERROR` y al log de error le falta `trace_id`.
+3. Los SLIs de disponibilidad y error rate no detectaron el fallo porque miden principalmente la respuesta final de `service-a`. La nueva metrica `http_degraded_responses_total` + la alerta `Servicio_Degradado_Dependencia` lo detectan al instante.
+4. La traza y el log ya estan completos tras las mejoras: el span `call.service-b.inventory` lleva `ERROR` en Jaeger y el log de error porta `trace_id`, asi que se puede correlacionar el error puntual con su traza.
 5. Despues de iniciar otra vez `service-b`, los valores de recuperacion volvieron cerca del baseline.
 
-## Mejoras que se podrian aplicar
+## Mejoras aplicadas
 
-- Exponer una metrica para contar respuestas degradadas, no solo respuestas HTTP con error.
-- Marcar el span de la llamada a `service-b` como `ERROR` cuando falle.
-- Agregar `trace_id` y `span_id` a los logs de error.
-- Corregir los buckets del histograma de latencia para que trabajen en segundos reales.
-- Definir timeout mas especifico, reintentos limitados y un circuit breaker para la comunicacion entre servicios.
+Cambios introducidos en el codigo despues de esta ejecucion para cubrir los defectos observados:
+
+- [x] Metrica `http_degraded_responses_total` que cuenta respuestas `200` con inventario degradado (panel SLI-5 en Grafana + alerta `Servicio_Degradado_Dependencia`).
+- [x] Span `call.service-b.inventory` marcado como `ERROR` con `record_exception()` cuando la llamada a `service-b` falla (Jaeger ya no lo muestra en verde).
+- [x] Logs estructurados con `trace_id` y `span_id` inyectados automaticamente desde el contexto OTel, incluido el log de error.
+- [x] Buckets del histograma `http_request_duration_seconds` en segundos reales mediante un `View` con boundaries explicitos (el p95 del dashboard deja de ser una linea plana en 4.75 s).
+- [x] Timeout granular por etapa y 1 reintento limitado en la llamada httpx hacia `service-b` (configurables via `SERVICE_B_*_TIMEOUT`, defaults de 5 s).
+- [ ] Pendiente: circuit breaker para la comunicacion entre servicios.
 
 ## Archivos que deja el experimento
 
@@ -137,7 +140,7 @@ Las trazas de `service-a` se siguieron generando, pero el span `call.service-b.i
 | `results_baseline.json` | Resultado de k6 antes del fallo. |
 | `results_chaos.json` | Resultado de k6 con `service-b` detenido. |
 | `results_recovery.json` | Resultado de k6 despues del rollback. |
-| `timestamps.txt` | Marcas de tiempo para consultar Prometheus. |
+| `timestamps.txt` | Marcas de tiempo del fin de cada fase para consultar Prometheus. |
 | `resultados_e1.txt` | Resumen detallado de la ejecucion realizada. |
 
 Para detener el laboratorio cuando ya no se necesite:

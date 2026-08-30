@@ -105,7 +105,7 @@ $$
 \text{capacidad aproximada} = \frac{40\ \text{threads}}{5\ \text{s}} \approx 8\ \text{RPS}
 $$
 
-Frente al baseline de alrededor de 228 RPS, seria una caida aproximada de 96%. Esta es una prediccion que debe comprobarse con una ejecucion real, no una conclusion definitiva.
+Frente al baseline de alrededor de 285 RPS, seria una caida aproximada de 97%. Esta es una prediccion que debe comprobarse con una ejecucion real, no una conclusion definitiva.
 
 ## Que se deberia revisar
 
@@ -119,7 +119,7 @@ Durante la ejecucion se tendrian que consultar estas fuentes:
 | Logs de service-a | Mensajes de timeout al llamar a `service-b`. |
 | Dashboard de latencia | Si detecta el aumento real de latencia. |
 
-En E1 y E2 ya se vio que el histograma de OpenTelemetry tiene un problema de unidades y puede mostrar un p95 fijo de 4.75 segundos. Por eso seria importante contrastar ese dashboard con las mediciones externas de k6.
+El histograma de OpenTelemetry ya usa buckets en segundos reales (se corrigio el problema de unidades que mostraba un p95 fijo de 4.75 s), pero oscila con el churn de conexiones en ventanas cortas. Por eso conviene seguir contrastando el dashboard con las mediciones externas de k6.
 
 ## Riesgos y rollback
 
@@ -141,7 +141,7 @@ El rollback consistiria en detener el ataque desde Gremlin. Al quitar las reglas
 2. Responder HTTP 200 con un campo de error puede ocultar que la dependencia de inventario esta completamente inutilizable.
 3. El error rate por si solo no alcanza para detectar incidentes de dependencias. Tambien se necesitan metricas de respuestas degradadas, latencia y solicitudes activas.
 4. La ejecucion permitiria comprobar si las trazas y los logs muestran el timeout de una forma util para investigar un incidente.
-5. Antes de hacer una prueba real, conviene corregir los buckets de latencia, agregar `trace_id` a los logs de error y marcar los spans fallidos como `ERROR`.
+5. Las correcciones de observabilidad planteadas en E1/E2 ya estan aplicadas al codigo (buckets de latencia en segundos, `trace_id` en logs de error y spans fallidos marcados como `ERROR`, metrica de respuestas degradadas y alerta de threadpool). E3 sirve para validarlas bajo una conexion colgada.
 
 ## Estado del experimento
 

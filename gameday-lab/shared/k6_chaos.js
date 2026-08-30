@@ -5,7 +5,7 @@ import { Rate, Trend } from 'k6/metrics';
 // Métricas custom por fase
 const errorRate = new Rate('http_error_rate');
 const degradedRate = new Rate('degraded_responses');
-const p95Latency = new Trend('latency_p95_ms', true);
+const responseTime = new Trend('response_time_ms', true);
 
 const BASE_URL = __ENV.BASE_URL || 'http://localhost:8000';
 const PHASE = __ENV.PHASE || 'default';
@@ -47,7 +47,7 @@ export default function () {
 
   errorRate.add(res.status !== 200);
   degradedRate.add(degraded);
-  p95Latency.add(res.timings.duration);
+  responseTime.add(res.timings.duration);
 
   sleep(0.05);
 }

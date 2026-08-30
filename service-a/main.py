@@ -16,8 +16,8 @@ from opentelemetry import trace, metrics
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.metrics import MeterProvider
-
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+from opentelemetry.sdk.metrics.view import View, ExplicitBucketHistogramAggregation
 from opentelemetry.exporter.prometheus import PrometheusMetricReader
 
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
@@ -46,10 +46,37 @@ logger = logging.getLogger("service-a")
 http_requests_total = None
 http_request_duration = None
 active_requests = None
+http_degraded_responses = None
+
+# Cliente httpx reutilizable hacia service-b: timeout por etapa y 1 reintento.
+# Los timeouts son configurables por env (defaults compatibles con E1/E2).
+SERVICE_B_CONNECT_TIMEOUT = float(os.getenv("SERVICE_B_CONNECT_TIMEOUT", "5.0"))
+SERVICE_B_READ_TIMEOUT = float(os.getenv("SERVICE_B_READ_TIMEOUT", "5.0"))
+SERVICE_B_WRITE_TIMEOUT = float(os.getenv("SERVICE_B_WRITE_TIMEOUT", "5.0"))
+SERVICE_B_POOL_TIMEOUT = float(os.getenv("SERVICE_B_POOL_TIMEOUT", "5.0"))
+_inventory_client = httpx.Client(
+    timeout=httpx.Timeout(
+        connect=SERVICE_B_CONNECT_TIMEOUT,
+        read=SERVICE_B_READ_TIMEOUT,
+        write=SERVICE_B_WRITE_TIMEOUT,
+        pool=SERVICE_B_POOL_TIMEOUT,
+    ),
+    transport=httpx.HTTPTransport(retries=1),
+)
+
+# Formatter JSON que inyecta trace_id/span_id desde el contexto OTel actual.
+class OtelJsonFormatter(jsonlogger.JsonFormatter):
+    def add_fields(self, log_record, record, message_dict):
+        super().add_fields(log_record, record, message_dict)
+        span = trace.get_current_span()
+        ctx = span.get_span_context()
+        if ctx.is_valid:
+            log_record["trace_id"] = format(ctx.trace_id, "032x")
+            log_record["span_id"] = format(ctx.span_id, "016x")
 
 def setup_logging():
     handler = logging.StreamHandler()
-    formatter = jsonlogger.JsonFormatter(
+    formatter = OtelJsonFormatter(
         fmt="%(asctime)s %(levelname)s %(message)s",
         rename_fields={"asctime": "timestamp", "levelname": "level", "message": "message"}
     )
@@ -81,10 +108,21 @@ def setup_otel():
     )
     meter_provider = MeterProvider(
         resource=resource,
-        metric_readers=[prometheus_reader, otlp_metric_reader]
+        metric_readers=[prometheus_reader, otlp_metric_reader],
+        # Histograma con buckets explícitos en segundos reales (evita el p95
+        # plano que se producía al interpretar los valores como milisegundos).
+        views=[
+            View(
+                instrument_name="http_request_duration_seconds",
+                aggregation=ExplicitBucketHistogramAggregation(
+                    boundaries=[0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5,
+                                0.75, 1, 2.5, 5, 7.5, 10]
+                ),
+            )
+        ]
     )
     metrics.set_meter_provider(meter_provider)
-    global http_requests_total, http_request_duration, active_requests
+    global http_requests_total, http_request_duration, active_requests, http_degraded_responses
     meter = metrics.get_meter("service-a")
     http_requests_total = meter.create_counter(
         "http_requests_total",
@@ -99,6 +137,11 @@ def setup_otel():
     active_requests = meter.create_up_down_counter(
         "http_active_requests",
         description="Requests activos en vuelo",
+        unit="1"
+    )
+    http_degraded_responses = meter.create_counter(
+        "http_degraded_responses_total",
+        description="Respuestas HTTP 200 con dependencia degradada (inventory con error)",
         unit="1"
     )
 
@@ -163,12 +206,19 @@ def get_order(order_id: str):
         with tracer.start_as_current_span("call.service-b.inventory") as call_span:
             call_span.set_attribute("service_b.url", f"{SERVICE_B_URL}/inventory/{product}")
             try:
-                response = httpx.get(f"{SERVICE_B_URL}/inventory/{product}", timeout=5.0)
+                response = _inventory_client.get(f"{SERVICE_B_URL}/inventory/{product}")
                 response.raise_for_status()
                 inventory_data = response.json()
             except httpx.HTTPError as e:
-                logger.error(f"Error calling service-b: {e}")
+                call_span.record_exception(e)
+                call_span.set_status(trace.StatusCode.ERROR, f"inventory dependency failed: {e}")
+                logger.error("Error calling service-b: %s", e)
                 inventory_data = {"error": str(e)}
+
+        # 2b. Métrica de degradación silenciosa: 200 con inventario caído.
+        if isinstance(inventory_data, dict) and inventory_data.get("error"):
+            if http_degraded_responses is not None:
+                http_degraded_responses.add(1, {"dependency": "service-b"})
 
         # 3. Retornar datos combinados
         trace_ctx = trace.get_current_span().get_span_context()
@@ -181,7 +231,7 @@ def get_order(order_id: str):
         }
 
         logger.info("Order fetched successfully",
-                    extra={"order_id": order_id, "product": product, "trace_id": trace_id})
+                    extra={"order_id": order_id, "product": product})
 
         # Registrar métricas
         duration = time.time() - start_time

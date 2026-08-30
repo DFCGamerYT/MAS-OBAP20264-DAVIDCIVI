@@ -2,6 +2,9 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
+rule_files:
+  - /etc/prometheus/alerting-rules.yaml
+
 scrape_configs:
   # OTel Collector — métricas exportadas en formato Prometheus
   - job_name: 'otel-collector'

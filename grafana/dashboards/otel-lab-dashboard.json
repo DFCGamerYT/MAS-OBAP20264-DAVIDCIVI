@@ -156,6 +156,35 @@
           "refId": "B"
         }
       ]
+    },
+    {
+      "title": "SLI-5: Respuestas degradadas (dependencia)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 24 },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80
+          },
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.5 },
+              { "color": "red", "value": 5 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(http_degraded_responses_total[5m]))",
+          "legendFormat": "degraded/s",
+          "refId": "A"
+        }
+      ]
     }
   ],
   "schemaVersion": 39,

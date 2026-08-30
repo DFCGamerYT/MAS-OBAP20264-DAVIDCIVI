@@ -14,7 +14,7 @@ PHASE_DIR="$SCRIPT_DIR"
 
 mkdir -p "$PHASE_DIR"
 
-# Guardamos una marca de tiempo por fase para buscar luego las metricas de ese intervalo.
+# Marca de tiempo del FIN de cada fase, para acotar el intervalo en Prometheus.
 ts() { date +%s%3N; }
 
 # Corre k6 con la misma carga en cada etapa; lo unico que cambia es fase y duracion.
@@ -62,7 +62,10 @@ run_phase baseline 60s
 
 # El fallo de este experimento es apagar por completo la dependencia de inventario.
 echo "INYECTANDO FALLO: docker stop $SERVICE_B"
-docker stop "$SERVICE_B"
+if ! docker stop "$SERVICE_B"; then
+  echo "!!!! ERROR: docker stop $SERVICE_B fallo"
+  exit 1
+fi
 echo "service-b estado: $(docker inspect -f '{{.State.Status}}' "$SERVICE_B")"
 
 # Registramos como se comporta service-a mientras service-b no esta disponible.

@@ -8,32 +8,32 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 cd "$PROJECT_ROOT"
 
 # Estos nombres deben coincidir con los que levanta docker compose.
-SERVICE_A_CONTAINER="otel-service-a"   
-SERVICE_B_CONTAINER="otel-service-b"  
+SERVICE_A_CONTAINER="otel-service-a"
+SERVICE_B_CONTAINER="otel-service-b"
 SERVICE_B_IP="" # Se obtiene justo antes de aplicar el filtro de red.
 
 # Rutas e imagenes que se usan durante el experimento.
 GAMEDAY_DIR="$PROJECT_ROOT/gameday-lab"
-SHARED_DIR="$GAMEDAY_DIR/shared"                      
-EXPERIMENTO_DIR="$SCRIPT_DIR"                          
-K6_HARNESS_ABS="$SHARED_DIR/k6_chaos.js"             
-NETEM_HELPER_IMAGE="gameday-netem-helper"            
-NETEM_HELPER_CONTAINER="netem-helper"                 
-K6_IMAGE="grafana/k6"                                 
-API_BASE_URL="http://localhost:8000"                  
-DOCKERFILE_NETEM="$SHARED_DIR/Dockerfile.netem"       
-BUILD_CONTEXT_NETEM="$SHARED_DIR"                    
+SHARED_DIR="$GAMEDAY_DIR/shared"
+EXPERIMENTO_DIR="$SCRIPT_DIR"
+K6_HARNESS_ABS="$SHARED_DIR/k6_chaos.js"
+NETEM_HELPER_IMAGE="gameday-netem-helper"
+NETEM_HELPER_CONTAINER="netem-helper"
+K6_IMAGE="grafana/k6"
+API_BASE_URL="http://localhost:8000"
+DOCKERFILE_NETEM="$SHARED_DIR/Dockerfile.netem"
+BUILD_CONTEXT_NETEM="$SHARED_DIR"
 
 # Se pueden cambiar al ejecutar el script, por ejemplo: TIEMPO_DELAY_MS=800 ./run_experiment_e2.sh
-TIEMPO_DELAY_MS="${TIEMPO_DELAY_MS:-500}"     
-TIEMPO_JITTER_MS="${TIEMPO_JITTER_MS:-100}"    
+TIEMPO_DELAY_MS="${TIEMPO_DELAY_MS:-500}"
+TIEMPO_JITTER_MS="${TIEMPO_JITTER_MS:-100}"
 DISTRIBUCION_JITTER="${DISTRIBUCION_JITTER:-normal}"
 
 # Duracion de cada etapa y carga fija para poder comparar los resultados.
 DURACION_BASELINE="60s"
 DURACION_CAOS="90s"
 DURACION_RECUPERACION="60s"
-CANTIDAD_VUS="40"                              
+CANTIDAD_VUS="40"
 
 mkdir -p "$EXPERIMENTO_DIR"
 
@@ -103,15 +103,29 @@ inyectar_latencia() {
   echo "Retraso                : ${TIEMPO_DELAY_MS}ms +/- ${TIEMPO_JITTER_MS}ms ($DISTRIBUCION_JITTER)"
   echo "Radio de impacto       : solo el trafico hacia $SERVICE_B_IP (u32 match ip dst)"
 
-  docker exec "$NETEM_HELPER_CONTAINER" tc qdisc add dev eth0 root handle 1: prio
+  if [ -z "$SERVICE_B_IP" ]; then
+    echo "!!!! ERROR: no se pudo resolver la IP de $SERVICE_B_CONTAINER"
+    exit 1
+  fi
+
+  docker exec "$NETEM_HELPER_CONTAINER" tc qdisc add dev eth0 root handle 1: prio || {
+    echo "!!!! ERROR: no se pudo crear el qdisc prio root en eth0"
+    exit 1
+  }
 
   docker exec "$NETEM_HELPER_CONTAINER" \
     tc qdisc add dev eth0 parent 1:1 netem \
-      delay "${TIEMPO_DELAY_MS}ms" "${TIEMPO_JITTER_MS}ms" distribution "$DISTRIBUCION_JITTER"
+      delay "${TIEMPO_DELAY_MS}ms" "${TIEMPO_JITTER_MS}ms" distribution "$DISTRIBUCION_JITTER" || {
+    echo "!!!! ERROR: no se pudo agregar la regla netem (delay/jitter)"
+    exit 1
+  }
 
   docker exec "$NETEM_HELPER_CONTAINER" \
     tc filter add dev eth0 parent 1: protocol ip prio 1 u32 \
-      match ip dst "$SERVICE_B_IP"/32 flowid 1:1
+      match ip dst "$SERVICE_B_IP"/32 flowid 1:1 || {
+    echo "!!!! ERROR: no se pudo agregar el filtro u32 hacia $SERVICE_B_IP"
+    exit 1
+  }
 
   echo "      Estado de las colas de trafico:"
   docker exec "$NETEM_HELPER_CONTAINER" tc -s qdisc show dev eth0
@@ -120,7 +134,7 @@ inyectar_latencia() {
 # Borra las reglas de tc y el auxiliar. Tambien se llama al salir por el trap.
 deshacer_latencia() {
   echo ""
-  echo "[ROLLBACK Quitando la latencia y el sidecar"
+  echo "[ROLLBACK] Quitando la latencia y el sidecar"
   docker exec "$NETEM_HELPER_CONTAINER" tc qdisc del dev eth0 root >/dev/null 2>&1 || true
   docker rm -f "$NETEM_HELPER_CONTAINER" >/dev/null 2>&1 || true
   echo "ROLLBACK Red restaurada: service-a -> service-b vuelve a ~0ms de retraso"
@@ -149,7 +163,7 @@ echo "==========================================================================
 echo "  FASE 1/3 — BASELINE (estado estable, $DURACION_BASELINE)"
 echo "======================================================================================"
 ejecutar_fase_k6 baseline "$DURACION_BASELINE"
---------------------
+
 # Aqui empieza el fallo controlado: el filtro afecta solo la comunicacion A -> B.
 inyectar_latencia
 

@@ -69,20 +69,20 @@ Cuando termina la fase de caos, el script borra la cola de trafico y elimina el 
 
 ## Resultados obtenidos
 
-Los siguientes valores son los resultados guardados por k6 en los archivos JSON del experimento.
+Los siguientes valores son los resultados guardados por k6 en los archivos JSON del experimento, de la re-ejecucion del 2026-08-30 con las mejoras de observabilidad aplicadas. La ejecucion original (2026-08-27, sin mejoras) quedo archivada en `gameday-lab/archive/2026-08-30/`.
 
 | Metrica | Baseline | Caos | Recuperacion |
 |---|---:|---:|---:|
-| Peticiones procesadas | 13,722 | 3,245 | 14,120 |
-| Throughput | 228.1 RPS | 35.6 RPS | 234.7 RPS |
-| Latencia promedio | 124.4 ms | 1,065.1 ms | 119.4 ms |
-| Latencia p90 | 173.1 ms | 1,247.8 ms | 166.5 ms |
-| Latencia p95 | 190.1 ms | 1,295.6 ms | 180.3 ms |
-| Latencia maxima | 425.9 ms | 1,584.8 ms | 282.1 ms |
+| Peticiones procesadas | 17,106 | 3,242 | 17,142 |
+| Throughput | 284.4 RPS | 35.5 RPS | 285.0 RPS |
+| Latencia promedio | 89.8 ms | 1,066.9 ms | 89.5 ms |
+| Latencia p90 | 130.3 ms | 1,255.1 ms | 129.8 ms |
+| Latencia p95 | 140.7 ms | 1,305.0 ms | 140.6 ms |
+| Latencia maxima | 223.5 ms | 1,545.2 ms | 219.1 ms |
 | Error HTTP | 0% | 0% | 0% |
 | Respuestas con inventario degradado | 0% | 0% | 0% |
 
-Lo primero que se ve es que no hubo errores HTTP. `service-b` nunca se detuvo, asi que siguio devolviendo inventario valido. Sin embargo, las respuestas tardaron mucho mas y el throughput bajo de aproximadamente 228 RPS a 36 RPS.
+Lo primero que se ve es que no hubo errores HTTP. `service-b` nunca se detuvo, asi que siguio devolviendo inventario valido. Sin embargo, las respuestas tardaron mucho mas y el throughput bajo de aproximadamente 284 RPS a 35.5 RPS.
 
 La latencia no aumento solo 500 ms como se podria pensar al principio. El retraso se aplica a paquetes de red, y cada solicitud puede necesitar varios intercambios. Ademas, las peticiones de `service-a` esperan de forma sincronica la respuesta de `service-b`.
 
@@ -90,17 +90,17 @@ La latencia no aumento solo 500 ms como se podria pensar al principio. El retras
 
 `service-a` tiene endpoints sincronicos que se ejecutan en un threadpool de unas 40 posiciones. Mientras una peticion espera la respuesta de inventario, mantiene ocupado uno de esos threads.
 
-En el baseline, una solicitud dura cerca de 124 ms. Con la latencia inyectada, la espera pasa a ser de alrededor de 1 segundo. Si los 40 threads quedan ocupados esperando la red, las nuevas peticiones se acumulan hasta que alguno se libera.
+En el baseline, una solicitud dura cerca de 90 ms. Con la latencia inyectada, la espera pasa a ser de alrededor de 1 segundo. Si los 40 threads quedan ocupados esperando la red, las nuevas peticiones se acumulan hasta que alguno se libera.
 
-Por eso el efecto no fue una subida leve de latencia. El threadpool llego cerca de su limite y el servicio solo pudo procesar unas 36 peticiones por segundo durante el caos.
+Por eso el efecto no fue una subida leve de latencia. El threadpool llego cerca de su limite y el servicio solo pudo procesar unas 35 peticiones por segundo durante el caos.
 
 ## Que se vio en la observabilidad
 
 ### Prometheus
 
-La metrica `http_active_requests` de `service-a` se mantuvo cerca de 37 a 39 durante la fase de caos. Ese dato es consistente con un threadpool de 40 threads ocupado casi por completo.
+La metrica `http_active_requests` de `service-a` llego a 40 durante la fase de caos. Ese dato es consistente con un threadpool de 40 threads ocupado casi por completo.
 
-El histograma de latencia de OpenTelemetry no ayudo en este caso: el p95 aparecio fijo en 4.75 s en las tres fases. Los buckets se estan interpretando con una unidad incorrecta, por lo que para este experimento k6 fue la fuente mas confiable para medir la latencia real.
+El histograma de latencia `http_request_duration_seconds` ahora usa buckets en segundos reales y ya no aparece fijo en 4.75 s. En ventanas de la fase de caos el p95 del servidor se midio en ~2.4 s, y bajo a ~0.23 s en baseline y recuperacion. k6 sigue siendo la referencia principal para medir la latencia end-to-end, porque el histograma del servidor mide el handler aislado y en ventanas cortas los valores oscilan con el churn de conexiones TCP bajo netem.
 
 ### Logs y trazas
 
@@ -109,18 +109,21 @@ No se esperaban logs de error importantes porque la dependencia no dejo de respo
 ## Conclusiones
 
 1. Una dependencia lenta puede afectar gravemente al sistema aunque no genere respuestas 5xx ni datos degradados.
-2. Durante el caos, el p95 paso de 190.1 ms a 1,295.6 ms y el throughput bajo cerca de 84%.
+2. Durante el caos, el p95 paso de 140.7 ms a 1,305.0 ms y el throughput bajo cerca de 88%.
 3. El cuello de botella fue el threadpool de `service-a`: los threads quedaron esperando la llamada sincronica hacia `service-b`.
 4. Despues del rollback, la latencia y el throughput volvieron a valores similares al baseline.
 5. Solo vigilar el error rate no es suficiente. Tambien hay que observar latencia, solicitudes en curso y capacidad disponible.
 
-## Mejoras que se podrian aplicar
+## Mejoras aplicadas
 
-- Usar llamadas asincronicas con `httpx.AsyncClient` para no mantener un thread bloqueado mientras se espera la red.
-- Crear alertas para `http_active_requests` cuando se acerque al limite del threadpool.
-- Aplicar timeout por etapa, deadline total y reintentos limitados hacia `service-b`.
-- Implementar un circuit breaker para evitar que una dependencia lenta acumule peticiones.
-- Corregir los buckets del histograma de OpenTelemetry y definir un SLO de latencia real.
+- [x] Alerta `ServiceA_ThreadpoolSaturado` para `http_active_requests` cuando se acerca al limite del threadpool (>35 durante 1m).
+- [x] Timeout por etapa, configurables via `SERVICE_B_*_TIMEOUT` (default 5 s), y 1 reintento limitado hacia `service-b`.
+- [x] Buckets del histograma `http_request_duration_seconds` en segundos reales (View con boundaries explicitos).
+- [x] Metrica `http_degraded_responses_total` + alerta `Servicio_Degradado_Dependencia` (panel SLI-5).
+- [x] Logs con `trace_id`/`span_id` y span `call.service-b.inventory` marcado como `ERROR` cuando falla la dependencia.
+- [ ] Pendiente: llamadas asincronicas con `httpx.AsyncClient` para no mantener un thread bloqueado mientras se espera la red.
+- [ ] Pendiente: circuit breaker para evitar que una dependencia lenta acumule peticiones.
+- [ ] Pendiente: definir un SLO de latencia formal.
 
 ## Archivos generados
 
@@ -130,7 +133,7 @@ No se esperaban logs de error importantes porque la dependencia no dejo de respo
 | `results_baseline.json` | Resultado de k6 sin latencia inyectada. |
 | `results_chaos.json` | Resultado de k6 durante la latencia de red. |
 | `results_recovery.json` | Resultado de k6 despues de quitar las reglas de red. |
-| `timestamps.txt` | Marcas de tiempo para consultar las metricas por fase. |
+| `timestamps.txt` | Marcas de tiempo del fin de cada fase para consultar las metricas. |
 
 Para apagar el laboratorio cuando ya no sea necesario:
 

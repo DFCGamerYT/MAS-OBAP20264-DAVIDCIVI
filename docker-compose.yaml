@@ -68,6 +68,7 @@ services:
       retries: 5
     volumes:
       - ./prometheus/prometheus.yaml:/etc/prometheus/prometheus.yml
+      - ./prometheus/alerting-rules.yaml:/etc/prometheus/alerting-rules.yaml
       - prometheus-data:/prometheus
     ports:
       - "9090:9090"
