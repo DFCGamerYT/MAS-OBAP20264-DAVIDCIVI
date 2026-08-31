@@ -1,0 +1,80 @@
+{
+  "displayName": "Golden Signals de Seguridad",
+  "mosaicLayout": {
+    "columns": 24,
+    "tiles": [
+      {
+        "height": 6,
+        "width": 12,
+        "xPos": 0,
+        "yPos": 0,
+        "widget": {
+          "title": "Intentos de autenticacion (SSH INGRESS)",
+          "logsPanel": {
+            "filter": "logName=\"projects/starlit-zoo-480805-p0/logs/compute.googleapis.com%2Fvpc_flows\" AND jsonPayload.connection.dst_port=22 AND jsonPayload.dest_instance",
+            "resourceNames": [
+              "projects/starlit-zoo-480805-p0"
+            ]
+          }
+        }
+      },
+      {
+        "height": 6,
+        "width": 12,
+        "xPos": 12,
+        "yPos": 0,
+        "widget": {
+          "title": "Puertos sensibles (3000 Grafana)",
+          "logsPanel": {
+            "filter": "logName=\"projects/starlit-zoo-480805-p0/logs/compute.googleapis.com%2Fvpc_flows\" AND jsonPayload.connection.dst_port=3000",
+            "resourceNames": [
+              "projects/starlit-zoo-480805-p0"
+            ]
+          }
+        }
+      },
+      {
+        "height": 8,
+        "width": 12,
+        "xPos": 0,
+        "yPos": 6,
+        "widget": {
+          "title": "Trafico N-S entrante por IP origen",
+          "xyChart": {
+            "chartOptions": {
+              "mode": "COLOR"
+            },
+            "dataSets": [
+              {
+                "minAlignmentPeriod": "60s",
+                "timeSeriesQuery": {
+                  "timeSeriesFilter": {
+                    "aggregation": {
+                      "alignmentPeriod": "60s",
+                      "perSeriesAligner": "ALIGN_RATE"
+                    },
+                    "filter": "metric.type=\"logging.googleapis.com/user/security/vpc_flow_ingress\" AND resource.type=\"global\""
+                  }
+                },
+                "targetAxis": "Y1"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "height": 6,
+        "width": 12,
+        "xPos": 12,
+        "yPos": 6,
+        "widget": {
+          "title": "CVEs activos",
+          "text": {
+            "content": "SCC no onboardeado (proyecto sin organizacion padre -> NOT_FOUND).\nMitigacion: auditoria manual (Paso 8 bitacora) + Cloud SQL restringido a IP de lab-vm.\nEstado: SIN DATOS de CVE.",
+            "format": "MARKDOWN"
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "displayName": "E4 - Alto error rate data-service (GCP)",
+  "combiner": "OR",
+  "enabled": true,
+  "severity": "WARNING",
+  "alertStrategy": {
+    "autoClose": "7200s",
+    "notificationRateLimit": {
+      "period": "300s"
+    }
+  },
+  "conditions": [
+    {
+      "displayName": "Log de falla simulada en data-service (deteccion rapida)",
+      "conditionMatchedLog": {
+        "filter": "textPayload=\"Falla simulada en data-service\"",
+        "labelExtractors": {}
+      }
+    }
+  ],
+  "notificationChannels": [
+    "projects/starlit-zoo-480805-p0/notificationChannels/4001432825731968046"
+  ],
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "Falla simulada detectada en data-service (E4). Verificar incidente y correlacionar en Cloud Trace/Logging."
+  }
+}

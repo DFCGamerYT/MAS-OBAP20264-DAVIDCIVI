@@ -31,6 +31,10 @@ receivers:
           scrape_interval: 15s
           static_configs:
             - targets: ['service-b:9091']
+        - job_name: 'data-service'
+          scrape_interval: 15s
+          static_configs:
+            - targets: ['data-service:9092']
 
   # Métricas del sistema (CPU, memoria, disco, red)
   hostmetrics:
@@ -109,6 +113,11 @@ service:
       receivers: [otlp, prometheus, hostmetrics]
       processors: [memory_limiter, resource, resourcedetection, batch]
       exporters: [prometheus, logging]
+
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, batch]
+      exporters: [logging]
 
   telemetry:
     logs:

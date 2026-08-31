@@ -1,0 +1,18 @@
+1788136491884 baseline
+T0=2026-08-31T00:34:51Z
+1788136615333 chaos
+1788136988088 recovery
+MODULO_B: LOG_INCIDENT=2026-08-31T00:35:37Z MTTD_LOG=46s
+MODULO_B: AIOPS_INCIDENT=2026-08-31T00:39:07Z MTTD_AIOPS=256s
+MODULO_B: AIOPS_AUTOCLOSE=2026-08-31T00:43:08Z
+MODULO_B: FIRST_FALLA=2026-08-31T00:34:51.84Z TRACE_ID=0b4eea9d51ef3c786cd87dce004616a6
+MODULO_C_flows_HABILITADO INTERVAL_5_SEC sampling1.0 metadata=include-all
+MODULO_C_regla_DENY_port3000 creada (explicito; implicito no genera flows)
+MODULO_C_metric security/vpc_flow_ingress creacion/arreglos (presence clause no matchea; labels int no extraen)
+MODULO_C_alert E4/C id 9072140485719219209 (umbral calibrado 10 flujos/s)
+MODULO_C_dashboard 81da8d2f-3b2f-4d80-a598-57463bf0c7e8 'Golden Signals de Seguridad'
+MODULO_C_demo k6 inicio 02:32:48Z pico 60.5 flujos/s | incidente 02:38:15Z (MTTD 5m27s) | cierre 02:39:43Z
+MODULO_C_hallazgos: escaneo SSH externo persistente (varias IP) + DENY-3000 no logueado (flujos de 1 SYN no muestrean)
+MODULO_D E4-1 local (netem 200ms s-a->s-b): baseline p95=233ms -> chaos 666ms (+186%) sin errores; p99 SLO<500ms cruzado; deteccion por k6/trazas; gap alerta latencia /order documentado
+MODULO_D E4-2 local COMPLEMENTARIO: err 0->9.7%->0%; SLO disp 99% consumido ~10x en ventana; MTTD GCP 39-46s (Paso 7)
+MODULO_E autoevaluacion 8 dominios (1-5): metricas 4, logs 4, trazas 4, dashboards 3, alertas/AIOps 4, network 3, dataops 3, SRE 3; roadmap 3 meses por dominio

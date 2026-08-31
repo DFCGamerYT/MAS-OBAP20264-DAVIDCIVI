@@ -1,0 +1,20 @@
+{
+  "name": "security/vpc_flow_ingress",
+  "description": "Flujos capturados por VPC Flow Logs (gce_subnetwork), por IP origen. Notas: (1) la clausula de presencia jsonPayload.dest_instance no matchea en este entorno; (2) las labels de campos int (dst_port) no se extraen en metricas log-based.",
+  "filter": "logName=\"projects/starlit-zoo-480805-p0/logs/compute.googleapis.com%2Fvpc_flows\"",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1",
+    "labels": [
+      {
+        "key": "src_ip",
+        "valueType": "STRING",
+        "description": "IP origen del flujo"
+      }
+    ]
+  },
+  "labelExtractors": {
+    "src_ip": "EXTRACT(jsonPayload.connection.src_ip)"
+  }
+}

@@ -33,6 +33,7 @@ from prometheus_client import start_http_server
 OTEL_ENDPOINT = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4317")
 PROMETHEUS_PORT = int(os.getenv("PROMETHEUS_PORT", "9090"))
 SERVICE_B_URL = os.getenv("SERVICE_B_URL", "http://localhost:8001")
+DATA_SERVICE_URL = os.getenv("DATA_SERVICE_URL", "http://localhost:8002")
 DB_HOST = os.getenv("DB_HOST", "localhost")
 DB_PORT = os.getenv("DB_PORT", "5432")
 DB_NAME = os.getenv("DB_NAME", "appdb")
@@ -61,6 +62,12 @@ _inventory_client = httpx.Client(
         write=SERVICE_B_WRITE_TIMEOUT,
         pool=SERVICE_B_POOL_TIMEOUT,
     ),
+    transport=httpx.HTTPTransport(retries=1),
+)
+
+# Cliente hacia data-service con la misma politica de timeout.
+_analytics_client = httpx.Client(
+    timeout=httpx.Timeout(connect=5.0, read=5.0, write=5.0, pool=5.0),
     transport=httpx.HTTPTransport(retries=1),
 )
 
@@ -220,6 +227,22 @@ def get_order(order_id: str):
             if http_degraded_responses is not None:
                 http_degraded_responses.add(1, {"dependency": "service-b"})
 
+        # 2c. Llamada a data-service para analítica (arma la traza de 3 servicios).
+        analytics_data = {}
+        with tracer.start_as_current_span("call.data-service.analytics") as as_span:
+            as_span.set_attribute("data_service.url",
+                                  f"{DATA_SERVICE_URL}/analytics/{product}")
+            try:
+                response = _analytics_client.get(f"{DATA_SERVICE_URL}/analytics/{product}")
+                response.raise_for_status()
+                analytics_data = response.json()
+            except httpx.HTTPError as e:
+                as_span.record_exception(e)
+                as_span.set_status(trace.StatusCode.ERROR,
+                                   f"analytics dependency failed: {e}")
+                logger.error("Error calling data-service: %s", e)
+                analytics_data = {"error": str(e)}
+
         # 3. Retornar datos combinados
         trace_ctx = trace.get_current_span().get_span_context()
         trace_id = format(trace_ctx.trace_id, "032x") if trace_ctx.is_valid else None
@@ -227,6 +250,7 @@ def get_order(order_id: str):
         result = {
             "order": order_data,
             "inventory": inventory_data,
+            "analytics": analytics_data,
             "trace_id": trace_id
         }
 

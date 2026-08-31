@@ -21,6 +21,7 @@ ENV DB_NAME=appdb
 ENV DB_USER=app
 ENV DB_PASSWORD=secret
 ENV SERVICE_B_URL=http://service-b:8001
+ENV DATA_SERVICE_URL=http://data-service:8002
 
 EXPOSE 8000
 EXPOSE 9090

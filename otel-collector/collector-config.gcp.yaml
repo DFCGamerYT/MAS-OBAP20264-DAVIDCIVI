@@ -1,0 +1,129 @@
+# =============================================
+# OTel Collector — Configuración para GCP
+# Igual que collector-config.yaml pero además envía la telemetría a
+# Google Cloud (métricas -> Cloud Monitoring, trazas -> Cloud Trace,
+# logs -> Cloud Logging) manteniendo los backends locales.
+#
+# Requiere credenciales de GCP (gcloud auth application-default login
+# o GOOGLE_APPLICATION_CREDENTIALS) y la variable GCP_PROJECT_ID.
+# =============================================
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  pprof:
+    endpoint: 0.0.0.0:1777
+  zpages:
+    endpoint: 0.0.0.0:55679
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: 'service-a'
+          scrape_interval: 15s
+          static_configs:
+            - targets: ['service-a:9090']
+        - job_name: 'service-b'
+          scrape_interval: 15s
+          static_configs:
+            - targets: ['service-b:9091']
+        - job_name: 'data-service'
+          scrape_interval: 15s
+          static_configs:
+            - targets: ['data-service:9092']
+
+  hostmetrics:
+    collection_interval: 30s
+    scrapers:
+      cpu:
+      memory:
+      disk:
+      network:
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 400
+    spike_limit_mib: 100
+
+  resource:
+    attributes:
+      - key: deployment.environment
+        value: gcp-lab
+        action: upsert
+
+  resourcedetection:
+    detectors: [env, system, docker, gcp]
+    timeout: 5s
+
+  filter/health:
+    error_mode: ignore
+    traces:
+      span:
+        - 'attributes["http.target"] == "/health"'
+
+  batch:
+    timeout: 5s
+    send_batch_size: 1024
+    send_batch_max_size: 2048
+
+exporters:
+  otlp/jaeger:
+    endpoint: jaeger:4317
+    tls:
+      insecure: true
+
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    namespace: otel
+    const_labels:
+      source: otel-collector
+
+  logging:
+    verbosity: detailed
+
+  googlecloud:
+    project: "${GCP_PROJECT_ID}"
+    user_agent: otel-collector-contrib
+    metric:
+      prefix: custom.googleapis.com/otel
+      skip_create_descriptor: true
+    log:
+      default_log_name: opentelemetry.io/collector
+
+service:
+  extensions: [health_check, pprof, zpages]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, resourcedetection, filter/health, batch]
+      exporters: [otlp/jaeger, otlp/tempo, googlecloud, logging]
+
+    metrics:
+      receivers: [otlp, prometheus, hostmetrics]
+      processors: [memory_limiter, resource, resourcedetection, batch]
+      exporters: [prometheus, googlecloud, logging]
+
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, resource, batch]
+      exporters: [googlecloud, logging]
+
+  telemetry:
+    logs:
+      level: info
+    metrics:
+      address: 0.0.0.0:8888

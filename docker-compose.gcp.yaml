@@ -1,0 +1,24 @@
+# =============================================
+# Docker Compose Override para GCP (Perfil A)
+# Se despliega en la VM lab-vm junto al compose base:
+#   export GCP_DB_PASSWORD=<REDACTED-USE-SECRET-MANAGER>
+#   docker compose -f docker-compose.yaml -f docker-compose.gcp.yaml up -d --build
+# Cambia data-service a Cloud SQL y el collector a la
+# config que exporta a Google Cloud (métricas, trazas y logs).
+# =============================================
+services:
+  # Collector: usa la config GCP (backends locales + exporter googlecloud)
+  otel-collector:
+    volumes:
+      - ./otel-collector/collector-config.gcp.yaml:/etc/otel-collector/config.yaml:ro
+    environment:
+      GCP_PROJECT_ID: starlit-zoo-480805-p0
+
+  # Data Service: apunta a Cloud SQL en vez del postgres local
+  data-service:
+    environment:
+      DB_HOST: ${GCP_DB_HOST:-136.111.84.179}
+      DB_PORT: "5432"
+      DB_NAME: ${GCP_DB_NAME:-labdb}
+      DB_USER: ${GCP_DB_USER:-labuser}
+      DB_PASSWORD: ${GCP_DB_PASSWORD:?Define GCP_DB_PASSWORD (contraseña de labuser en Cloud SQL)}

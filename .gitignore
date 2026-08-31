@@ -16,3 +16,8 @@ docs/
 
 # Documentación interna
 README2.md
+LAB INTEGRADOR/README_GUIA.md
+LAB INTEGRADOR/BITACORA-FASE2.md
+
+# Logs de ejecución de experimentos (evidencia ya vive en JSON/timestamps)
+*.log

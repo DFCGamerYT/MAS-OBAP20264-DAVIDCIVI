@@ -166,6 +166,35 @@ services:
     networks:
       - otel-net
 
+  # Data Service Microservicio de Analítica (LAB integrador). En GCP apunta a Cloud SQL.
+  data-service:
+    build:
+      context: ./data-service
+      dockerfile: Dockerfile
+    container_name: otel-data-service
+    environment:
+      OTEL_ENABLED: "true"
+      OTEL_SERVICE_NAME: data-service
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_METRICS_EXPORTER: prometheus,otlp
+      PROMETHEUS_PORT: "9092"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: appdb
+      DB_USER: app
+      DB_PASSWORD: secret
+      DATA_SERVICE_ERROR_RATE: "0"
+    ports:
+      - "8002:8002"
+      - "9092:9092"
+    depends_on:
+      postgres:
+        condition: service_started
+      otel-collector:
+        condition: service_started
+    networks:
+      - otel-net
+
 # =============================================
 # Redes y Volúmenes
 # =============================================

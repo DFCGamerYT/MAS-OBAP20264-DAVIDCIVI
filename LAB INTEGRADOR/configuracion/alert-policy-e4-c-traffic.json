@@ -1,0 +1,38 @@
+{
+  "displayName": "E4/C - Trafico anomalo N-S entre servicios (pico de flujos entrantes)",
+  "combiner": "OR",
+  "enabled": true,
+  "severity": "WARNING",
+  "alertStrategy": {
+    "autoClose": "7200s"
+  },
+  "conditions": [
+    {
+      "displayName": "Tasa de flujos entrantes vpc_flow_ingress > 10 flujos/s (~600/min) sostenido 60s",
+      "conditionThreshold": {
+        "filter": "metric.type=\"logging.googleapis.com/user/security/vpc_flow_ingress\" AND resource.type=\"gce_subnetwork\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "60s",
+            "perSeriesAligner": "ALIGN_RATE",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": []
+          }
+        ],
+        "duration": "60s",
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 10.0,
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "notificationChannels": [
+    "projects/starlit-zoo-480805-p0/notificationChannels/4001432825731968046"
+  ],
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "Modulo C - Pico de trafico entrante (N-S) a la VM detectado por VPC Flow Logs (metric security/vpc_flow_ingress).\n\nDiagnostico:\n1) Cloud Logging: logName=.../compute.googleapis.com%2Fvpc_flows en el rango del incidente.\n2) Ver src_ip/dst_port por IP origen (posible escaneo/fuerza bruta o alta carga entre servicios).\n3) Dashboard 'Golden Signals de Seguridad' para correlacionar."
+  }
+}

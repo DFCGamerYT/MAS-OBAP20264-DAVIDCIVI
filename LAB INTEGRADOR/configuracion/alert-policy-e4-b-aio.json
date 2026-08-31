@@ -1,0 +1,30 @@
+{
+  "displayName": "E4/B - AIOps data-service (2σ + p99>1s correlacion)",
+  "combiner": "OR",
+  "enabled": true,
+  "severity": "WARNING",
+  "alertStrategy": {
+    "autoClose": "7200s"
+  },
+  "conditions": [
+    {
+      "displayName": "Correlacion: error_rate > baseline(30m)+2σ AND latency_p99 > 1s",
+      "conditionPrometheusQueryLanguage": {
+        "query": "(histogram_quantile(0.99, sum by (le) (rate(custom_googleapis_com:otel_data_service_query_duration_seconds_bucket{monitored_resource=\"gce_instance\"}[1m]))) > 1.0)\nand on()\n(rate(custom_googleapis_com:otel_data_service_requests_total{result=\"error\",monitored_resource=\"gce_instance\"}[1m]) >\n  (avg_over_time(rate(custom_googleapis_com:otel_data_service_requests_total{result=\"error\",monitored_resource=\"gce_instance\"}[1m])[30m:1m])\n   + 2 * stddev_over_time(rate(custom_googleapis_com:otel_data_service_requests_total{result=\"error\",monitored_resource=\"gce_instance\"}[1m])[30m:1m])))",
+        "duration": "30s",
+        "evaluationInterval": "30s",
+        "alertRule": "AIOpsDataServiceCorrelated",
+        "labels": {
+          "severity": "warning"
+        }
+      }
+    }
+  ],
+  "notificationChannels": [
+    "projects/starlit-zoo-480805-p0/notificationChannels/4001432825731968046"
+  ],
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "Regla AIOps (enunciado Modulo B): alerta SOLO cuando error_rate > baseline+2σ Y latency_p99 > SLO.\n\nBaseline +2σ sobre ventana de 30m (subquery [30m:1m]). Trampa conocida: la subquery incluye el incidente actual en el baseline (autocontaminacion); alternativa MQL t-test/promql offset queda descartada/documented en bitacora.\n\nSLO definido con evidencia: baseline p99 ~0.49s, caos p99 >=4.2s -> SLO p99 = 1.0s.\n\nDiagnostico:\n1) Cloud Logging: textPayload=\"Falla simulada en data-service\" en el rango del incidente.\n2) Tomar el trace_id de un request fallido.\n3) Cloud Trace: abrir ese trace_id para ver la traza completa del request degradado."
+  }
+}

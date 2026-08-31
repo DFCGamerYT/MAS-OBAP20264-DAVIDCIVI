@@ -1,0 +1,48 @@
+{
+  "displayName": "E4/B - AIOps data-service (2σ + correlacion)",
+  "combiner": "AND",
+  "enabled": true,
+  "severity": "WARNING",
+  "alertStrategy": {
+    "autoClose": "7200s"
+  },
+  "conditions": [
+    {
+      "displayName": "Anomalia: error rate data-service > baseline+2σ (MQL t-test)",
+      "conditionMonitoringQueryLanguage": {
+        "query": "fetch gce_instance\n| metric 'custom.googleapis.com/otel/data_service_requests_total'\n| filter metric.result == 'error'\n| align rate(1m)\n| t(delta 5m | mean, 30m)\n| condition val() > 2.0",
+        "duration": "60s",
+        "trigger": {
+          "count": 1
+        }
+      }
+    },
+    {
+      "displayName": "SLO: p99 latencia query data-service > 5s",
+      "conditionThreshold": {
+        "filter": "metric.type=\"custom.googleapis.com/otel/data_service_query_duration_seconds\" AND resource.type=\"gce_instance\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "60s",
+            "perSeriesAligner": "ALIGN_PERCENTILE_99",
+            "crossSeriesReducer": "REDUCE_SUM",
+            "groupByFields": []
+          }
+        ],
+        "duration": "60s",
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 5.0,
+        "trigger": {
+          "count": 1
+        }
+      }
+    }
+  ],
+  "notificationChannels": [
+    "projects/starlit-zoo-480805-p0/notificationChannels/4001432825731968046"
+  ],
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "Regla AIOps (enunciado Modulo B): alerta cuando error_rate > baseline + 2σ Y latency_p99 > SLO (5s).\n\nDiagnostico:\n1) Abrir Cloud Logging: textPayload=\"Falla simulada en data-service\" para el rango del incidente.\n2) Tomar el trace_id de un request fallido (campo trace en el LogEntry).\n3) Abrir Cloud Trace con ese trace_id para ver la traza completa del request degradado."
+  }
+}

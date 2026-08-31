@@ -53,7 +53,8 @@ export default function () {
 }
 
 export function handleSummary(data) {
+  const prefix = __ENV.PREFIX || '';
   return {
-    [`/scripts/results_${PHASE}.json`]: JSON.stringify(data, null, 2),
+    [`/scripts/results_${prefix}${PHASE}.json`]: JSON.stringify(data, null, 2),
   };
 }

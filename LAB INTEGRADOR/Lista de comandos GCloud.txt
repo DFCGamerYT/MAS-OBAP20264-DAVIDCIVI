@@ -1,0 +1,211 @@
+# Lista de comandos GCloud que me funcionaron
+# (documentación personal, paso a paso hasta ver el stack en la nube)
+
+# ------------------------------------------------------------------
+# 1) PREPARACIÓN (gcloud instalado y autenticado)
+# ------------------------------------------------------------------
+
+# Instalar el SDK
+curl -fsSL -o gcloud-cli.tar.gz https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli-582.0.0-linux-x86_64.tar.gz
+tar -xzf gcloud-cli.tar.gz
+./google-cloud-sdk/install.sh --quiet
+export PATH="$HOME/google-cloud-sdk/bin:$PATH"
+
+# Autenticarse y elegir proyecto
+gcloud auth login
+gcloud config set project starlit-zoo-480805-p0
+gcloud config list
+
+# Confirmar facturación y habilitar APIs
+gcloud billing projects describe starlit-zoo-480805-p0
+gcloud services enable compute.googleapis.com sqladmin.googleapis.com monitoring.googleapis.com logging.googleapis.com cloudtrace.googleapis.com securitycenter.googleapis.com
+gcloud services list --enabled | grep -E "compute|sqladmin|monitoring|logging|cloudtrace|securitycenter"
+
+# ------------------------------------------------------------------
+# 2) CLOUD SQL (PostgreSQL en GCP)
+# ------------------------------------------------------------------
+
+# Nota: "--edition=enterprise" es obligatorio para usar tier db-f1-micro
+gcloud sql instances create lab-postgres \
+  --project=starlit-zoo-480805-p0 \
+  --database-version=POSTGRES_16 \
+  --edition=enterprise \
+  --tier=db-f1-micro \
+  --region=us-central1 \
+  --authorized-networks=0.0.0.0/0
+
+gcloud sql databases create labdb --instance=lab-postgres
+gcloud sql users create labuser --instance=lab-postgres --password='<REDACTED-USE-SECRET-MANAGER>'
+gcloud sql instances describe lab-postgres --format="value(ipAddresses[0].ipAddress)"
+
+# Cargar el esquema (venv local con psycopg2; no usé psql)
+venv/bin/python - <<'EOF'
+import psycopg2
+conn = psycopg2.connect(
+    host="136.111.84.179", port=5432, dbname="labdb",
+    user="labuser", password="<REDACTED-USE-SECRET-MANAGER>",
+    sslmode="require")
+conn.autocommit = True
+conn.cursor().execute(open("scripts/init-db.sql").read())
+conn.close()
+print("esquema cargado OK")
+EOF
+
+# Probar data-service apuntando a Cloud SQL (local)
+docker run -d --name ds-gcp \
+  -p 8012:8002 \
+  -e OTEL_ENABLED=false \
+  -e DB_HOST=136.111.84.179 -e DB_PORT=5432 -e DB_NAME=labdb \
+  -e DB_USER=labuser -e DB_PASSWORD='<REDACTED-USE-SECRET-MANAGER>' \
+  actividad22lab-data-service
+
+# ------------------------------------------------------------------
+# 3) VM + DESPLIEGUE DEL STACK
+# ------------------------------------------------------------------
+
+# Crear la VM (tags para el firewall, sin OS Login)
+gcloud compute instances create lab-vm \
+  --project=starlit-zoo-480805-p0 \
+  --zone=us-central1-a \
+  --machine-type=e2-standard-2 \
+  --image-family=ubuntu-2404-lts-amd64 \
+  --image-project=ubuntu-os-cloud \
+  --boot-disk-size=30GB \
+  --tags=otel-lab \
+  --metadata=enable-oslogin=false
+
+# Firewall: solo los puertos de la app + SSH
+gcloud compute firewall-rules create allow-otel-lab \
+  --project=starlit-zoo-480805-p0 \
+  --allow tcp:8000,tcp:8001,tcp:8002,tcp:22 \
+  --target-tags=otel-lab
+
+# Primer SSH + instalar Docker
+gcloud compute ssh lab-vm --zone=us-central1-a --command "hostname && df -h /"
+gcloud compute ssh lab-vm --zone=us-central1-a --command "
+  sudo apt-get update -y &&
+  sudo apt-get install -y --no-install-recommends docker.io docker-compose-v2 &&
+  sudo usermod -aG docker \$USER &&
+  sudo systemctl enable --now docker &&
+  docker --version && docker compose version
+"
+
+# Empaquetar el proyecto (sin venv/.git/experimentos) y subirlo
+tar --exclude=venv --exclude=.git --exclude=gameday-lab --exclude='LAB INTEGRADOR' \
+    --exclude=__pycache__ --exclude='*.pyc' \
+    -czf /tmp/otel-lab.tgz \
+    docker-compose.yaml docker-compose.gcp.yaml \
+    service-a service-b data-service otel-collector prometheus grafana tempo scripts
+
+gcloud compute scp /tmp/otel-lab.tgz lab-vm:/tmp/ --zone=us-central1-a
+
+# Extraer y levantar el stack (password de Cloud SQL SOLO por variable de entorno)
+gcloud compute ssh lab-vm --zone=us-central1-a --command "
+  sudo mkdir -p /opt/otel-lab && sudo chown \$(whoami) /opt/otel-lab &&
+  tar -xzf /tmp/otel-lab.tgz -C /opt/otel-lab &&
+  ls /opt/otel-lab
+"
+gcloud compute ssh lab-vm --zone=us-central1-a --command "
+  cd /opt/otel-lab &&
+  export GCP_DB_PASSWORD='<REDACTED-USE-SECRET-MANAGER>' &&
+  docker compose -f docker-compose.yaml -f docker-compose.gcp.yaml up -d --build &&
+  docker compose -f docker-compose.yaml -f docker-compose.gcp.yaml ps
+"
+
+# ------------------------------------------------------------------
+# 4) VERIFICAR QUE ESTÁ CORRIENDO EN LA NUBE
+# ------------------------------------------------------------------
+
+# Endpoints de la VM (data-service, service-a, service-b)
+for i in $(seq 1 15); do
+  curl -s -o /dev/null http://34.28.237.11:8002/analytics/LAPTOP-X1
+  curl -s -o /dev/null http://34.28.237.11:8000/health
+  curl -s -o /dev/null http://34.28.237.11:8001/health
+done
+
+# Logs en Cloud Logging
+gcloud logging read 'logName="projects/starlit-zoo-480805-p0/logs/opentelemetry.io%2Fcollector"' \
+  --limit=5 --freshness=15m --format='value(timestamp, jsonPayload.message)' \
+  && gcloud logging read 'logName="projects/starlit-zoo-480805-p0/logs/opentelemetry.io%2Fcollector"' \
+  --limit=3 --freshness=15m --format=yaml
+
+# Métricas custom en Cloud Monitoring
+TOKEN=$(gcloud auth print-access-token)
+curl -s -H "Authorization: Bearer $TOKEN" \
+  "https://monitoring.googleapis.com/v3/projects/starlit-zoo-480805-p0/timeSeries?filter=metric.type%3D%22custom.googleapis.com%2Fotel%2Fdata_service_requests_total%22&interval.startTime=$(date -u -d '60 min ago' +%Y-%m-%dT%H:%M:%SZ)&interval.endTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  | python3 -c "import sys,json;d=json.load(sys.stdin);ts=d.get('timeSeries',[]);print(len(ts),'series');[print(' labels:',t['metric']['labels']) for t in ts[:5]]"
+
+# Resource donde vive la métrica (gce_instance)
+curl -s -H "Authorization: Bearer $TOKEN" \
+  "https://monitoring.googleapis.com/v3/projects/starlit-zoo-480805-p0/timeSeries?filter=metric.type%3D%22custom.googleapis.com%2Fotel%2Fdata_service_requests_total%22&interval.startTime=$(date -u -d '90 min ago' +%Y-%m-%dT%H:%M:%SZ)&interval.endTime=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+  | python3 -c "import sys,json;d=json.load(sys.stdin);[print('resource:',t['resource']['type'],'labels:',t['resource']['labels']) for t in d.get('timeSeries',[])]"
+
+# ------------------------------------------------------------------
+# 5) ALERTA + EXPERIMENTO E4 (MTTD)
+# ------------------------------------------------------------------
+
+# Canal de notificación por email (requiere versión beta de gcloud)
+CH=$(gcloud beta monitoring channels create \
+  --display-name='Email Lab' \
+  --type=email \
+  --channel-labels=email_address=dfcgameryt@gmail.com \
+  --project=starlit-zoo-480805-p0 \
+  --format='value(name)')
+echo "channel: $CH"
+
+# Alert policy log-match (E4 - Alto error rate data-service). La policy final quedó con id
+# 12376820632252683090 (del archivo log-match; la versión inicial métrica/umbral fue descartada).
+gcloud monitoring policies create \
+  --policy-from-file="LAB INTEGRADOR/configuracion/alert-policy-e4-log.json" \
+  --project=starlit-zoo-480805-p0 --format='value(name)'
+gcloud monitoring policies list --project=starlit-zoo-480805-p0 --format='table(name, displayName)'
+
+# Correr el experimento (desde la máquina local)
+PCT=20 VUS=60 CHAOS_DUR=120s ./gameday-lab/experiments/E4/run_e4_gcp.sh
+
+# Ver los errores del caos en Cloud Logging
+gcloud logging read 'textPayload="Falla simulada en data-service"' \
+  --project=starlit-zoo-480805-p0 --limit=3 --format='value(timestamp, severity)'
+
+# Ver Grafana de la VM por túnel SSH (localhost:3000, admin/admin)
+gcloud compute ssh lab-vm --zone=us-central1-a -- -4 -N -L 127.0.0.1:3000:localhost:3000
+
+INICIO MODULO B
+
+gcloud monitoring policies create \
+  --policy-from-file="LAB INTEGRADOR/configuracion/alert-policy-e4-b-aio.json" \
+  --project=starlit-zoo-480805-p0 \
+  --format='value(name)'
+
+INICIO MODULO C
+
+# Flow logs en la subnet (configuración FINAL: agregación 5 s y sampling 1.0;
+# inicialmente se probó INTERVAL_1_MIN + sampling 0.5 y se afinó para capturar
+# flujos sostenidos; el resto del Módulo C depende de estos valores).
+gcloud compute networks subnets update default \
+  --region=us-central1 --project=starlit-zoo-480805-p0 \
+  --enable-flow-logs \
+  --logging-aggregation-interval=INTERVAL_5_SEC \
+  --logging-flow-sampling=1.0 \
+  --logging-metadata=include-all
+
+gcloud compute firewall-rules create deny-lab-sensitive \
+  --direction=INGRESS --action=DENY \
+  --rules=tcp:3000 --source-ranges=0.0.0.0/0 \
+  --project=starlit-zoo-480805-p0
+
+# Métrica log-based de tráfico entrante (label src_ip; etiquetas de campos int
+# como dst_port no se extraen en métricas log-based)
+gcloud logging metrics create security/vpc_flow_ingress \
+  --config-from-file="LAB INTEGRADOR/configuracion/logmetric-vpc-flow-ingress.json" \
+  --project=starlit-zoo-480805-p0
+
+# Alerta de tráfico anómalo N-S (umbral calibrado 10 flujos/s vs baseline 0.2-0.5)
+gcloud monitoring policies create \
+  --policy-from-file="LAB INTEGRADOR/configuracion/alert-policy-e4-c-traffic.json" \
+  --project=starlit-zoo-480805-p0 --format='value(name)'
+
+# Dashboard Golden Signals de Seguridad
+gcloud monitoring dashboards create \
+  --config-from-file="LAB INTEGRADOR/configuracion/dashboard-golden-security.json" \
+  --project=starlit-zoo-480805-p0 --format='value(name)'

@@ -28,8 +28,8 @@
       },
       "targets": [
         {
-          "expr": "100 * sum(rate(http_requests_total{http_status_code=~\"2..\"}[5m])) / sum(rate(http_requests_total[5m]))",
-          "legendFormat": "Disponibilidad",
+          "expr": "100 * (sum(rate(http_server_duration_milliseconds_count{http_status_code=~\"2..\"}[5m])) by (job) / sum(rate(http_server_duration_milliseconds_count[5m])) by (job))",
+          "legendFormat": "{{job}}",
           "refId": "A"
         }
       ]
@@ -45,18 +45,18 @@
             "lineInterpolation": "smooth",
             "fillOpacity": 10
           },
-          "unit": "s"
+          "unit": "ms"
         }
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))",
-          "legendFormat": "p95",
+          "expr": "histogram_quantile(0.95, sum(rate(http_server_duration_milliseconds_bucket[5m])) by (le, job))",
+          "legendFormat": "p95 {{job}}",
           "refId": "A"
         },
         {
-          "expr": "histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket[5m])) by (le))",
-          "legendFormat": "p99",
+          "expr": "histogram_quantile(0.99, sum(rate(http_server_duration_milliseconds_bucket[5m])) by (le, job))",
+          "legendFormat": "p99 {{job}}",
           "refId": "B"
         }
       ]
@@ -83,8 +83,8 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(http_requests_total{http_status_code=~\"5..\"}[5m])) / sum(rate(http_requests_total[5m]))",
-          "legendFormat": "Error Rate",
+          "expr": "sum(rate(http_server_duration_milliseconds_count{http_status_code=~\"5..\"}[5m])) by (job) / sum(rate(http_server_duration_milliseconds_count[5m])) by (job)",
+          "legendFormat": "{{job}}",
           "refId": "A"
         }
       ]
@@ -104,7 +104,7 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(http_requests_total[5m])) by (job)",
+          "expr": "sum(rate(http_server_duration_milliseconds_count[5m])) by (job)",
           "legendFormat": "{{job}}",
           "refId": "A"
         }
@@ -146,12 +146,12 @@
       },
       "targets": [
         {
-          "expr": "rate(traces_spanmetrics_calls_total[5m])",
+          "expr": "sum(rate(otelcol_exporter_sent_spans[5m])) by (exporter)",
           "legendFormat": "Enviados ({{exporter}})",
           "refId": "A"
         },
         {
-          "expr": "rate(traces_spanmetrics_latency_count[5m])",
+          "expr": "sum(rate(otelcol_exporter_send_failed_spans[5m])) by (exporter)",
           "legendFormat": "Rechazados ({{exporter}})",
           "refId": "B"
         }
@@ -185,16 +185,131 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "title": "Golden Signal Seguridad: Trafico E-W (RPS por servicio)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 32 },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "lineInterpolation": "smooth", "fillOpacity": 10 },
+          "unit": "reqps"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(http_server_duration_milliseconds_count[5m])) by (job)",
+          "legendFormat": "{{job}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "title": "Golden Signal Seguridad: Solicitudes activas (threadpool)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 32 },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "lineInterpolation": "smooth", "fillOpacity": 20 },
+          "unit": "short"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(http_server_active_requests) by (job)",
+          "legendFormat": "{{job}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "title": "Golden Signal Seguridad: Fallos de autenticacion / dependencia (degraded)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 40 },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "lineInterpolation": "smooth", "fillOpacity": 20 },
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(http_degraded_responses_total[5m]))",
+          "legendFormat": "degradadas",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "title": "Golden Signal Seguridad: Errores HTTP (5xx) por servicio",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 40 },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "lineInterpolation": "smooth", "fillOpacity": 20 },
+          "unit": "short"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(http_server_duration_milliseconds_count{http_status_code=~\"5..\"}[5m])) by (job)",
+          "legendFormat": "{{job}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "title": "Golden Signal Seguridad: Errores en data-service (503 simulados)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 48 },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "lineInterpolation": "smooth", "fillOpacity": 20 },
+          "unit": "short"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(data_service_requests_total{result=\"error\"}[5m]))",
+          "legendFormat": "errores/s",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "title": "Golden Signal Seguridad: P95 de latencia por servicio",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 48 },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "lineInterpolation": "smooth", "fillOpacity": 10 },
+          "unit": "ms"
+        }
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(http_server_duration_milliseconds_bucket[5m])) by (le, job))",
+          "legendFormat": "p95 {{job}}",
+          "refId": "A"
+        }
+      ]
     }
   ],
   "schemaVersion": 39,
-  "tags": ["otel", "observability", "slis"],
+  "tags": ["otel", "observability", "slis", "seguridad"],
   "templating": {
     "list": [
       {
         "name": "job",
         "type": "query",
-        "query": "label_values(http_requests_total, job)",
+        "query": "label_values(http_server_duration_milliseconds_count, job)",
         "refresh": 2,
         "multi": true,
         "includeAll": true,
@@ -203,7 +318,7 @@
     ]
   },
   "time": { "from": "now-1h", "to": "now" },
-  "title": "OTel Lab — SLI Dashboard",
+  "title": "OTel Lab — SLI y Golden Signals",
   "uid": "otel-lab-sli",
-  "version": 1
+  "version": 4
 }
